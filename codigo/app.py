@@ -56,7 +56,8 @@ def criar_tabelas():
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 nome_usuario VARCHAR(50) NOT NULL UNIQUE,
                 email VARCHAR(100) NOT NULL UNIQUE,
-                senha_hash TEXT NOT NULL
+                senha_hash TEXT NOT NULL,
+                plano TEXT NOT NULL DEFAULT 'Básico'
             )
         """)
 
