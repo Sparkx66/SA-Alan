@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-br">
+<html lang="pt-BR">
 
 <head>
     <meta charset="UTF-8">
@@ -12,59 +12,58 @@
 
     <header>
         <h1>Nexity</h1>
-
-        <nav>
-            <a href="/">Início</a>
-
+        <nav aria-label="Navegação principal">
+            <a href="{{ url_for('home') }}">Início</a>
             {% if "username" in session %}
-
             <p>Bem-vindo, {{ session["username"] }}!</p>
-
-            <a href="/buscar_usuarios">Buscar usuários</a>
-            <a href="/historico">Histórico</a>
-            <a href="/perfil/{{ session['username'] }}">Meu perfil</a>
-            <a href="/logout">Sair</a>
-
+            <a href="{{ url_for('pagina_buscar_usuarios') }}">Buscar usuários</a>
+            <a href="{{ url_for('historico') }}">Histórico</a>
+            <a href="{{ url_for('perfil', username=session['username']) }}">Meu perfil</a>
+            <form action="{{ url_for('logout') }}" method="POST" class="form-sair">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit">Sair</button>
+            </form>
             {% else %}
-
-            <a href="/login">Entrar</a>
-            <a href="/cadastro">Cadastrar</a>
-
+            <a href="{{ url_for('login') }}">Entrar</a>
+            <a href="{{ url_for('cadastro') }}">Cadastrar</a>
             {% endif %}
         </nav>
     </header>
 
     <main class="inicio">
-
         <section class="central">
-
-            <h2></h2>
-
+            <h2>Pesquisa de entretenimento</h2>
             <p>Encontre seu próximo entretenimento.</p>
-
-            <!-- Pesquisa de filmes e séries -->
-            <form action="/pesquisar" method="POST" class="barra-pesquisa">
-
-                <input type="text" name="conteudo" placeholder="Pesquise seu filme ou série favorito" required>
-
-                <button type="submit">Pesquisar</button>
-
+            <form action="{{ url_for('pesquisar') }}" method="POST" class="barra-pesquisa" id="form-pesquisa">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <label for="conteudo">Nome do filme ou série</label>
+                <input id="conteudo" type="search" name="conteudo" maxlength="120" autocomplete="off" required
+                    aria-describedby="ajuda-pesquisa">
+                <small id="ajuda-pesquisa">Digite o título completo ou parte do nome.</small>
+                <button type="submit" id="botao-pesquisar">Pesquisar</button>
+                <p id="status-pesquisa" role="status" aria-live="polite" hidden>Consultando o catálogo da Pluto TV...</p>
             </form>
 
             {% with mensagens = get_flashed_messages() %}
-
             {% for mensagem in mensagens %}
-
             <p class="mensagem">{{ mensagem }}</p>
-
             {% endfor %}
-
             {% endwith %}
 
         </section>
 
     </main>
 
+    <script>
+    const formPesquisa = document.getElementById("form-pesquisa");
+    formPesquisa.addEventListener("submit", function () {
+        const botao = document.getElementById("botao-pesquisar");
+        const status = document.getElementById("status-pesquisa");
+        botao.disabled = true;
+        botao.textContent = "Pesquisando...";
+        status.hidden = false;
+    });
+    </script>
 </body>
 
 </html>

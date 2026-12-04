@@ -24,8 +24,11 @@ O projeto utiliza HTML e CSS para a interface, Flask para o servidor e as rotas,
 - `banco_de_dados/estrutura.sql`: exemplo da tabela SQL de usuários.
 - `banco_de_dados/streaming.db`: banco SQLite criado automaticamente pelo sistema.
 - `requirements.txt`: bibliotecas necessárias ao projeto.
-- `teste_pluto.py`: teste de consulta de filmes na API da Pluto TV.
-- `codigo/teste_series_pluto.py`: teste de consulta de séries e temporadas.
+- `tests/teste_pluto.py`: teste externo de consulta de filmes na API da Pluto TV (requer internet).
+- `tests/teste_series_pluto.py`: teste externo de séries e temporadas da Pluto TV (requer internet).
+- `tests/test_app.py`: suite permanente com banco SQLite temporário e API simulada.
+
+Execute os testes permanentes com `pytest -q`. Execute os testes externos somente com conexão à internet.
 
 ## 3. Tecnologias utilizadas
 
@@ -86,7 +89,7 @@ Quando o servidor iniciar, acesse:
 http://127.0.0.1:5000
 ```
 
-A configuração `debug=True` permite visualizar erros diretamente durante o desenvolvimento.
+A configuração `debug=True` permite visualizar erros diretamente durante o desenvolvimento. A variável `FLASK_DEBUG=true` pode habilitar detalhes adicionais apenas em desenvolvimento local. Em produção, mantenha o valor como `false`.
 
 ## 5. Inicialização da aplicação
 

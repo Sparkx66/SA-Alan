@@ -1,4 +1,3 @@
-
 from flask import (
     Flask,
     request,
@@ -21,6 +20,12 @@ import os
 import requests
 import uuid
 import unicodedata
+import re
+import secrets
+import hmac
+import time
+
+from dotenv import load_dotenv
 
 
 # ==========================================
@@ -31,18 +36,27 @@ BASE_DIR = os.path.dirname(
     os.path.dirname(os.path.abspath(__file__))
 )
 
-caminho_banco = os.path.join(
-    BASE_DIR,
-    "banco_de_dados",
-    "streaming.db"
+load_dotenv(os.path.join(BASE_DIR, ".env"))
+
+caminho_banco = os.getenv(
+    "DATABASE_PATH",
+    os.path.join(BASE_DIR, "banco_de_dados", "streaming.db")
 )
 
 
-def conectar_banco():
-    conexao = sqlite3.connect(caminho_banco)
-    conexao.execute("PRAGMA foreign_keys = ON")
+_catalogo_cache = {
+    "dados": None,
+    "expira_em": 0
+}
 
-    return conexao
+
+def conectar_banco():
+    try:
+        conexao = sqlite3.connect(caminho_banco)
+        conexao.execute("PRAGMA foreign_keys = ON")
+        return conexao
+    except sqlite3.OperationalError as erro:
+        raise RuntimeError("Nao foi possivel abrir o banco de dados.") from erro
 
 
 def criar_tabelas():
@@ -103,7 +117,42 @@ app = Flask(
     static_folder="../static"
 )
 
-app.secret_key = "chave_temporaria_123"
+SECRET_KEY = os.getenv("FLASK_SECRET_KEY")
+if not SECRET_KEY or SECRET_KEY == "COLOQUE_A_CHAVE_GERADA_AQUI":
+    SECRET_KEY = os.getenv("DEV_SECRET_KEY") or secrets.token_hex(32)
+
+app.config.update(
+    SECRET_KEY=SECRET_KEY,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.getenv("SESSION_COOKIE_SECURE", "false").lower() == "true",
+    PERMANENT_SESSION_LIFETIME=7200,
+)
+
+
+@app.before_request
+def proteger_csrf():
+    if request.method != "POST" or app.config.get("TESTING"):
+        return None
+
+    token_sessao = session.get("csrf_token")
+    token_formulario = request.form.get("csrf_token")
+    if not token_sessao or not token_formulario:
+        return render_template("resultado_erro.html", mensagem="Requisicao invalida. Atualize a pagina e tente novamente."), 403
+    if not hmac.compare_digest(token_sessao, token_formulario):
+        return render_template("resultado_erro.html", mensagem="Requisicao invalida. Atualize a pagina e tente novamente."), 403
+    return None
+
+
+@app.context_processor
+def adicionar_variaveis_globais():
+    if not session.get("csrf_token"):
+        session["csrf_token"] = secrets.token_hex(32)
+    return {"csrf_token": session["csrf_token"]}
+
+
+# Carrega as variaveis do arquivo .env na raiz do projeto
+load_dotenv(os.path.join(BASE_DIR, ".env"))
 
 
 # ==========================================
@@ -164,7 +213,7 @@ def encontrar_conteudos(dados, resultados=None):
     return list(resultados.values())
 
 
-def montar_url_pluto(conteudo):
+def montar_url_pluto(conteudo, temporada=None):
     # Monta o endereco conforme o tipo de conteudo
 
     identificador = conteudo["id"]
@@ -177,15 +226,61 @@ def montar_url_pluto(conteudo):
         )
 
     if tipo == "series":
+        temporada = temporada or 1
         return (
             "https://pluto.tv/br/on-demand/series/"
-            f"{identificador}/season/1"
+            f"{identificador}/season/{temporada}"
         )
 
     return None
 
 
+def obter_temporada_disponivel(conteudo, token, headers):
+    if conteudo["tipo"] != "series":
+        return None
+
+    try:
+        resposta = requests.get(
+            f"https://api.pluto.tv/v3/vod/series/{conteudo['id']}/seasons",
+            params={"includeItems": "true", "deviceType": "web"},
+            headers={**headers, "Authorization": f"Bearer {token}", "Accept": "application/json"},
+            timeout=15
+        )
+        resposta.raise_for_status()
+        dados = resposta.json()
+
+        numeros = []
+        if isinstance(dados, dict):
+            dados = dados.get("seasons", dados.get("items", []))
+        if isinstance(dados, list):
+            for item in dados:
+                if isinstance(item, dict):
+                    valor = item.get("number", item.get("seasonNumber", item.get("season")))
+                    if isinstance(valor, int):
+                        numeros.append(valor)
+        return min(numeros) if numeros else 1
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        return 1
+
+
 def buscar_conteudos_pluto(pesquisa):
+    if _catalogo_cache["dados"] is not None and time.time() < _catalogo_cache["expira_em"]:
+        catalogo = _catalogo_cache["dados"]
+        conteudos = encontrar_conteudos(catalogo)
+        termo = normalizar(pesquisa)
+        resultados = [c for c in conteudos if termo in normalizar(c["nome"])]
+        if not resultados:
+            return None, "Titulo nao encontrado no catalogo consultado do Pluto TV."
+        resultados.sort(key=lambda c: (normalizar(c["nome"]) != termo, not normalizar(c["nome"]).startswith(termo), len(c["nome"])))
+        exatos = [c for c in resultados if normalizar(c["nome"]) == termo]
+        if len(exatos) == 1:
+            resultados = exatos
+        opcoes = []
+        for c in resultados[:20]:
+            opcoes.append({"id": c["id"], "nome": c["nome"], "tipo": c["tipo"], "url": montar_url_pluto(c)})
+        if len(opcoes) == 1:
+            return opcoes, None
+        return opcoes, ("Mais de 20 correspondencias foram encontradas. Refine a pesquisa." if len(resultados) > 20 else None)
     # Inicia uma sessao no Pluto TV
 
     url_boot = "https://boot.pluto.tv/v4/start"
@@ -251,6 +346,8 @@ def buscar_conteudos_pluto(pesquisa):
         resposta_catalogo.raise_for_status()
 
         catalogo = resposta_catalogo.json()
+        _catalogo_cache["dados"] = catalogo
+        _catalogo_cache["expira_em"] = time.time() + 3600
 
         # Extrai filmes e series
 
@@ -296,12 +393,12 @@ def buscar_conteudos_pluto(pesquisa):
 
         if len(resultados) == 1:
             conteudo = resultados[0]
-
+            temporada = obter_temporada_disponivel(conteudo, token, headers) if conteudo["tipo"] == "series" else None
             return [{
                 "id": conteudo["id"],
                 "nome": conteudo["nome"],
                 "tipo": conteudo["tipo"],
-                "url": montar_url_pluto(conteudo)
+                "url": montar_url_pluto(conteudo, temporada)
             }], None
 
         # Prepara os resultados para a pagina de escolha
@@ -309,14 +406,16 @@ def buscar_conteudos_pluto(pesquisa):
         opcoes = []
 
         for conteudo in resultados[:20]:
+            temporada = obter_temporada_disponivel(conteudo, token, headers) if conteudo["tipo"] == "series" else None
             opcoes.append({
                 "id": conteudo["id"],
                 "nome": conteudo["nome"],
                 "tipo": conteudo["tipo"],
-                "url": montar_url_pluto(conteudo)
+                "url": montar_url_pluto(conteudo, temporada)
             })
 
-        return opcoes, None
+        aviso = "Mais de 20 correspondencias foram encontradas. Refine a pesquisa." if len(resultados) > 20 else None
+        return opcoes, aviso
 
     except requests.RequestException:
         return None, "Nao foi possivel conectar ao Pluto TV. Tente novamente mais tarde."
@@ -343,22 +442,26 @@ def cadastro():
 
     if request.method == "POST":
 
-        username = request.form.get("username", "").strip()
-        senha = request.form.get("senha", "")
-        email = request.form.get("email", "").strip()
+        dados, erro = validar_cadastro(
+            request.form.get("username", ""),
+            request.form.get("email", ""),
+            request.form.get("senha", "")
+        )
 
-        if not username or not senha or not email:
-            flash("Preencha todos os campos.")
+        if erro:
+            flash(erro)
             return redirect(url_for("cadastro"))
 
-        conexao = conectar_banco()
-        cursor = conexao.cursor()
+        username, email = dados
 
         try:
+            conexao = conectar_banco()
+            cursor = conexao.cursor()
+
             cursor.execute("""
                 SELECT id
                 FROM usuarios
-                WHERE nome_usuario = ? OR email = ?
+                WHERE nome_usuario = ? COLLATE NOCASE OR email = ? COLLATE NOCASE
             """, (username, email))
 
             usuario_existente = cursor.fetchone()
@@ -367,29 +470,31 @@ def cadastro():
                 flash("Esse nome de usuario ou email ja esta cadastrado.")
                 return redirect(url_for("cadastro"))
 
-            hash_senha = generate_password_hash(senha)
+            hash_senha = generate_password_hash(request.form.get("senha", ""))
 
             cursor.execute("""
-                INSERT INTO usuarios (
-                    nome_usuario,
-                    email,
-                    senha_hash
-                )
+                INSERT INTO usuarios (nome_usuario, email, senha_hash)
                 VALUES (?, ?, ?)
             """, (username, email, hash_senha))
 
             conexao.commit()
-
             flash("Cadastro realizado com sucesso!")
             return redirect(url_for("login"))
 
+        except sqlite3.OperationalError:
+            flash("O banco de dados esta indisponivel ou sem permissao.")
+            return redirect(url_for("cadastro"))
+        except sqlite3.DatabaseError:
+            flash("Nao foi possivel acessar o banco de dados. Verifique a instalacao.")
+            return redirect(url_for("cadastro"))
         except sqlite3.IntegrityError:
-            conexao.rollback()
+            if 'conexao' in locals():
+                conexao.rollback()
             flash("Nao foi possivel realizar o cadastro. Verifique os dados.")
             return redirect(url_for("cadastro"))
-
         finally:
-            conexao.close()
+            if 'conexao' in locals():
+                conexao.close()
 
     return render_template("cadastro.html")
 
@@ -400,47 +505,43 @@ def cadastro():
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
-
     if request.method == "POST":
-
         username = request.form.get("username", "").strip()
         senha = request.form.get("senha", "")
 
         if not username or not senha:
-            flash("Preencha todos os campos.")
+            flash("Informe usuario e senha.")
             return redirect(url_for("login"))
 
-        conexao = conectar_banco()
-        cursor = conexao.cursor()
-
         try:
+            conexao = conectar_banco()
+            cursor = conexao.cursor()
             cursor.execute("""
-                SELECT id, senha_hash
+                SELECT id, nome_usuario, senha_hash
                 FROM usuarios
-                WHERE nome_usuario = ?
+                WHERE nome_usuario = ? COLLATE NOCASE
             """, (username,))
-
             usuario = cursor.fetchone()
 
-            if usuario is None:
-                flash("Usuario nao encontrado.")
+            if usuario is None or not check_password_hash(usuario[2], senha):
+                flash("Usuario ou senha invalidos.")
                 return redirect(url_for("login"))
 
-            usuario_id = usuario[0]
-            hash_senha = usuario[1]
-
-            if not check_password_hash(hash_senha, senha):
-                flash("Senha incorreta.")
-                return redirect(url_for("login"))
-
-            session["username"] = username
-            session["usuario_id"] = usuario_id
-
+            session.clear()
+            session["username"] = usuario[1]
+            session["usuario_id"] = usuario[0]
+            session["csrf_token"] = secrets.token_hex(32)
             flash("Login realizado com sucesso!")
             return redirect(url_for("home"))
-
+        except sqlite3.OperationalError:
+            flash("O banco de dados esta indisponivel ou sem permissao.")
+            return redirect(url_for("login"))
+        except sqlite3.DatabaseError:
+            flash("Nao foi possivel acessar o banco de dados.")
+            return redirect(url_for("login"))
         finally:
-            conexao.close()
+            if 'conexao' in locals():
+                conexao.close()
 
     return render_template("login.html")
 
@@ -449,7 +550,7 @@ def login():
 # LOGOUT
 # ==========================================
 
-@app.route("/logout")
+@app.route("/logout", methods=["POST"])
 def logout():
 
     session.pop("username", None)
@@ -474,37 +575,38 @@ def pesquisar():
 
     if request.method == "POST":
 
-        conteudo = request.form.get("conteudo", "").strip()
-
-        if not conteudo:
-            flash("Digite o nome de um filme ou serie.")
+        conteudo, erro = validar_texto_pesquisa(request.form.get("conteudo", ""))
+        if erro:
+            flash(erro)
             return redirect(url_for("home"))
 
         usuario_id = session["usuario_id"]
 
-        conexao = conectar_banco()
-        cursor = conexao.cursor()
-
         try:
-            # Registra a pesquisa no historico
+            conexao = conectar_banco()
+            cursor = conexao.cursor()
 
             cursor.execute("""
-                INSERT INTO historico (
-                    usuario_id,
-                    conteudo,
-                    data
-                )
-                VALUES (?, ?, ?)
-            """, (
-                usuario_id,
-                conteudo,
-                datetime.now().strftime("%d/%m/%Y %H:%M")
-            ))
+                SELECT conteudo
+                FROM historico
+                WHERE usuario_id = ?
+                ORDER BY id DESC
+                LIMIT 1
+            """, (usuario_id,))
+            ultimo = cursor.fetchone()
 
-            conexao.commit()
-
+            if not ultimo or normalizar(ultimo[0]) != normalizar(conteudo):
+                cursor.execute("""
+                    INSERT INTO historico (usuario_id, conteudo, data)
+                    VALUES (?, ?, ?)
+                """, (usuario_id, conteudo, datetime.now().strftime("%d/%m/%Y %H:%M")))
+                conexao.commit()
+        except sqlite3.OperationalError:
+            flash("Nao foi possivel registrar a pesquisa no banco de dados.")
+            return redirect(url_for("home"))
         finally:
-            conexao.close()
+            if 'conexao' in locals():
+                conexao.close()
 
         # Pesquisa filmes e series no catalogo
 
@@ -725,9 +827,8 @@ def buscar_usuario():
         return redirect(url_for("login"))
 
     username = request.form.get("username", "").strip()
-
-    if not username:
-        flash("Digite o nome do usuario.")
+    if not 3 <= len(username) <= 50:
+        flash("Digite um nome de usuario valido com ate 50 caracteres.")
         return redirect(url_for("pagina_buscar_usuarios"))
 
     conexao = conectar_banco()
@@ -821,6 +922,30 @@ def perfil(username):
 # INICIALIZACAO DO SISTEMA
 # ==========================================
 
+criar_tabelas()
+
+
+def validar_cadastro(username, email, senha):
+    username = username.strip()
+    email = email.strip().lower()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,50}", username):
+        return None, "O nome de usuario deve ter 3 a 50 caracteres e usar apenas letras, numeros, ponto, underline ou hifen."
+    if len(email) > 100 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+        return None, "Informe um e-mail valido com no maximo 100 caracteres."
+    if not 8 <= len(senha) <= 128:
+        return None, "A senha deve ter entre 8 e 128 caracteres."
+    return (username, email), None
+
+
+def validar_texto_pesquisa(texto):
+    texto = " ".join(texto.split()).strip()
+    if not texto:
+        return None, "Digite o nome de um filme ou serie."
+    if len(texto) > 120:
+        return None, "A pesquisa deve ter no maximo 120 caracteres."
+    return texto, None
+
+
 if __name__ == "__main__":
 
     criar_tabelas()
@@ -829,6 +954,6 @@ if __name__ == "__main__":
     print(app.url_map)
 
     app.run(
-        debug=True,
+        debug=os.getenv("FLASK_DEBUG", "false").lower() == "true",
         use_reloader=False
     )

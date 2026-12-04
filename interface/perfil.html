@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-br">
+<html lang="pt-BR">
 
 <head>
     <meta charset="UTF-8">
@@ -9,70 +9,46 @@
 </head>
 
 <body>
-
     <header>
         <h1>Nexity</h1>
-
-        <nav>
-            <a href="/">Início</a>
-
+        <nav aria-label="Navegação principal">
+            <a href="{{ url_for('home') }}">Início</a>
             {% if "username" in session %}
-            <a href="/buscar_usuarios">Buscar usuários</a>
-            <a href="/historico">Histórico</a>
-            <a href="/perfil/{{ session['username'] }}">Meu perfil</a>
-            <a href="/logout">Sair</a>
+            <a href="{{ url_for('pagina_buscar_usuarios') }}">Buscar usuários</a>
+            <a href="{{ url_for('historico') }}">Histórico</a>
+            <a href="{{ url_for('perfil', username=session['username']) }}">Meu perfil</a>
+            <form action="{{ url_for('logout') }}" method="POST"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">Sair</button></form>
             {% else %}
-            <a href="/login">Entrar</a>
-            <a href="/cadastro">Cadastrar</a>
+            <a href="{{ url_for('login') }}">Entrar</a>
+            <a href="{{ url_for('cadastro') }}">Cadastrar</a>
             {% endif %}
         </nav>
     </header>
 
     <main>
-
         <section>
             <h2>Perfil de {{ username }}</h2>
-            <p>Bem-vindo ao perfil de {{ username }}!</p>
+            <p>Atividades públicas de {{ username }}.</p>
         </section>
-
         <section>
             <h2>Histórico de atividades</h2>
-
             {% if registros %}
-
             {% for registro in registros %}
-
             <article>
-                <h3>{{ registro["conteudo"] }}</h3>
-
-                <p>
-                    Pesquisado em: {{ registro["data"] }}
-                </p>
-
-                {% if registro["conteudo"] in avaliacoes %}
-                <p>
-                    Avaliação:
-                    {{ avaliacoes[registro["conteudo"]] }}/5
-                    estrelas
-                </p>
+                <h3>{{ registro['conteudo'] }}</h3>
+                <p>Pesquisado em: {{ registro['data'] }}</p>
+                {% if registro['conteudo'] in avaliacoes %}
+                <p>Avaliação: {{ avaliacoes[registro['conteudo']] }}/5 estrelas</p>
                 {% else %}
                 <p>Sem avaliação.</p>
                 {% endif %}
-
             </article>
-
             {% endfor %}
-
             {% else %}
-
             <p>Este usuário ainda não possui atividades.</p>
-
             {% endif %}
-
         </section>
-
     </main>
-
 </body>
 
 </html>

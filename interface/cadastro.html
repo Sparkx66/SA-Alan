@@ -23,23 +23,22 @@
             {% endfor %}
             {% endwith %}
 
-            <form action="/cadastro" method="POST">
-
+            <form action="{{ url_for('cadastro') }}" method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <div class="auth-input">
-                    <input type="text" name="username" placeholder="Escolha um username" required>
-                    <span>♟</span>
+                    <label for="username">Nome de usuário</label>
+                    <input id="username" type="text" name="username" minlength="3" maxlength="50" autocomplete="username"
+                        pattern="[A-Za-z0-9_.-]{3,50}" required>
                 </div>
-
                 <div class="auth-input">
-                    <input type="email" name="email" placeholder="Digite seu e-mail" required>
-                    <span>✉</span>
+                    <label for="email">E-mail</label>
+                    <input id="email" type="email" name="email" maxlength="100" autocomplete="email" required>
                 </div>
-
                 <div class="auth-input">
-                    <input type="password" name="senha" placeholder="Crie uma senha" required>
-                    <span>🔒</span>
+                    <label for="senha">Senha</label>
+                    <input id="senha" type="password" name="senha" minlength="8" maxlength="128"
+                        autocomplete="new-password" required>
                 </div>
-
                 <button type="submit" class="auth-button">
                     CADASTRAR
                 </button>
@@ -47,8 +46,8 @@
             </form>
 
             <div class="auth-links">
-                <a href="/login">Já tenho uma conta</a>
-                <a href="/">Voltar ao início</a>
+                <a href="{{ url_for('login') }}">Já tenho uma conta</a>
+                <a href="{{ url_for('home') }}">Voltar ao início</a>
             </div>
 
         </section>
